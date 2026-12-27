@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minha IPTV</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0f17;color:#eef4ff;font-family:Segoe UI,Arial,sans-serif}
+header{position:sticky;top:0;z-index:10;background:rgba(11,15,23,.96);padding:14px 20px;border-bottom:1px solid #1e2a3d}
+h1{margin:0 0 12px;font-size:26px}h1 span{color:#e50914}
+.bar{display:flex;gap:8px;flex-wrap:wrap}
+input,select,button{padding:11px 14px;border-radius:10px;border:1px solid #2a3a52;background:#121a28;color:#eef4ff;font-size:15px}
+input[type=url]{flex:1;min-width:260px}
+button{background:#e50914;border-color:#e50914;cursor:pointer;font-weight:600}
+button.ghost{background:#121a28;border-color:#2a3a52}
+nav{display:flex;gap:8px;padding:14px 20px 0;flex-wrap:wrap}
+nav button{background:#121a28;border-color:#2a3a52}
+nav button.active{background:#e50914;border-color:#e50914}
+#status{padding:10px 20px;color:#9db4d0}
+#playerWrap{display:none;padding:0 20px}
+video{width:100%;max-height:62vh;background:#000;border-radius:14px}
+#now{padding:10px 2px;font-size:18px;font-weight:600}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;padding:16px 20px 40px}
+.card{background:#121a28;border:1px solid #1e2a3d;border-radius:14px;overflow:hidden;cursor:pointer;transition:.15s}
+.card:hover{transform:translateY(-3px);border-color:#e50914}
+.card img{width:100%;height:150px;object-fit:contain;background:#0b0f17;padding:8px}
+.card .info{padding:10px}.card .name{font-weight:600;font-size:14px;line-height:1.3;min-height:36px}
+.card .group{color:#9db4d0;font-size:12px;margin-top:4px}
+.fav{float:right;background:none;border:none;color:#ffd54a;font-size:18px;padding:0}
+@media(max-width:700px){#grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}}
+</style>
+</head>
+<body>
+<header>
+<h1>MINHA <span>IPTV</span></h1>
+<div class="bar">
+<input id="url" type="url" placeholder="Cole o link da sua playlist M3U aqui">
+<button id="loadUrl">Carregar playlist</button>
+<label class="ghost" style="padding:11px 14px;border-radius:10px;border:1px solid #2a3a52;background:#121a28;cursor:pointer">
+Enviar arquivo M3U <input id="file" type="file" accept=".m3u,.m3u8,text/plain" hidden>
+</label>
+<input id="search" type="search" placeholder="Buscar...">
+<select id="category"><option value="">Todas as categorias</option></select>
+</div>
+</header>
+<nav>
+<button data-tab="live" class="active">Ao vivo</button>
+<button data-tab="movies">Filmes</button>
+<button data-tab="series">Séries</button>
+<button data-tab="favs">Favoritos</button>
+<button data-tab="all">Tudo</button>
+</nav>
+<div id="status">Cole o link da sua playlist M3U ou envie o arquivo para começar.</div>
+<section id="playerWrap"><video id="video" controls autoplay playsinline></video><div id="now"></div></section>
+<main id="grid"></main>
+<script>
+let items=[],tab='live',hls=null;
+const $=id=>document.getElementById(id);
+const favs=new Set(JSON.parse(localStorage.getItem('iptv_favs')||'[]'));
+function classify(it){
+ const s=(it.group+' '+it.name+' '+it.url).toLowerCase();
+ if(/\/series\/|s\d{1,2}e\d{1,3}|temporada|epis[oó]dio|s[ée]rie/.test(s))return'series';
+ if(/\/movie\/|filme|movie|vod|cinema/.test(s))return'movies';
+ return'live';
+}
+function parseM3U(text){
+ const lines=text.split(/\r?\n/),out=[];let cur=null;
+ for(const line of lines){
+  const l=line.trim();
+  if(l.startsWith('#EXTINF')){
+   const name=l.includes(',')?l.slice(l.indexOf(',')+1).trim():'Sem nome';
+   const attr=n=>{const m=l.match(new RegExp(n+'="([^"]*)"'));return m?m[1]:'';};
+   cur={name,group:attr('group-title')||'Sem categoria',logo:attr('tvg-logo'),url:''};
+  }else if(cur&&l&&!l.startsWith('#')){
+   cur.url=l;cur.type=classify(cur);out.push(cur);cur=null;
+  }
+ }
+ return out;
+}
+function setItems(list,source){
+ items=list;
+ const cats=[...new Set(items.map(i=>i.group))].sort();
+ $('category').innerHTML='<option value="">Todas as categorias</option>'+cats.map(c=>'<option>'+c.replace(/</g,'&lt;')+'</option>').join('');
+ const count=t=>items.filter(i=>i.type===t).length;
+ $('status').textContent=source+': '+items.length+' itens — '+count('live')+' ao vivo, '+count('movies')+' filmes, '+count('series')+' séries.';
+ render();
+}
+function render(){
+ const q=$('search').value.toLowerCase(),cat=$('category').value;
+ const list=items.filter(i=>
+  (tab==='all'||(tab==='favs'?favs.has(i.url):i.type===tab))&&
+  (!cat||i.group===cat)&&
+  (!q||(i.name+' '+i.group).toLowerCase().includes(q))
+ ).slice(0,600);
+ $('grid').innerHTML=list.map((i,idx)=>
+  '<article class="card" data-url="'+encodeURIComponent(i.url)+'" data-name="'+encodeURIComponent(i.name)+'">'+
+  (i.logo?'<img loading="lazy" src="'+i.logo.replace(/"/g,'&quot;')+'" onerror="this.style.display=\'none\'">':'<img alt="">')+
+  '<div class="info"><button class="fav" data-fav="'+encodeURIComponent(i.url)+'">'+(favs.has(i.url)?'★':'☆')+'</button>'+
+  '<div class="name">'+i.name.replace(/</g,'&lt;')+'</div><div class="group">'+i.group.replace(/</g,'&lt;')+'</div></div></article>'
+ ).join('')||'<p>Nada encontrado nesta aba.</p>';
+ document.querySelectorAll('.card').forEach(c=>c.onclick=e=>{
+  if(e.target.dataset.fav)return;
+  play(decodeURIComponent(c.dataset.url),decodeURIComponent(c.dataset.name));
+ });
+ document.querySelectorAll('[data-fav]').forEach(b=>b.onclick=()=>{
+  const u=decodeURIComponent(b.dataset.fav);
+  favs.has(u)?favs.delete(u):favs.add(u);
+  localStorage.setItem('iptv_favs',JSON.stringify([...favs]));render();
+ });
+}
+function play(url,name){
+ $('playerWrap').style.display='block';$('now').textContent='▶ '+name;
+ const video=$('video');window.scrollTo({top:0,behavior:'smooth'});
+ if(hls){hls.destroy();hls=null;}
+ if(/\.m3u8($|\?)/i.test(url)&&window.Hls&&Hls.isSupported()){
+  hls=new Hls();hls.loadSource(url);hls.attachMedia(video);
+  hls.on(Hls.Events.ERROR,(e,d)=>{if(d.fatal)$('status').textContent='Erro ao reproduzir. O servidor pode bloquear o navegador (CORS) ou o link expirou.';});
+ }else{video.src=url;}
+ video.play().catch(()=>{});
+}
+async function loadFromUrl(){
+ const url=$('url').value.trim();if(!url)return;
+ $('status').textContent='Carregando playlist...';
+ try{
+  const r=await fetch(url);if(!r.ok)throw new Error(r.status);
+  const text=await r.text();
+  localStorage.setItem('iptv_url',url);
+  setItems(parseM3U(text),'Playlist carregada');
+ }catch(e){
+  $('status').textContent='Não consegui baixar a playlist pelo link. O servidor pode bloquear o navegador (CORS). Baixe o arquivo M3U e use o botão "Enviar arquivo M3U".';
+ }
+}
+$('loadUrl').onclick=loadFromUrl;
+$('url').addEventListener('keydown',e=>{if(e.key==='Enter')loadFromUrl();});
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ setItems(parseM3U(await f.text()),'Arquivo '+f.name);
+};
+$('search').oninput=render;$('category').onchange=render;
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));
+ b.classList.add('active');tab=b.dataset.tab;render();
+});
+const saved=localStorage.getItem('iptv_url');
+if(saved){$('url').value=saved;loadFromUrl();}
+</script>
+</body>
+</html>
